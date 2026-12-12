@@ -16,7 +16,7 @@ prompts on most systems.
 ```bash
 git clone https://github.com/salamaaya/couchkey.git
 cd couchkey
-./install.sh
+bash install.sh
 ```
 
 The installer (no sudo) copies CouchKey into `~/.local/share/couchkey`,
