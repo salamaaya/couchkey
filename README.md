@@ -39,12 +39,15 @@ DisplayPort, and USB-C alt-mode all count; the built-in panel doesn't.
 When you plug one in, a pairing page with a QR code pops up in the
 laptop's browser. The QR encodes the laptop's current LAN address plus
 the pairing token, and it hides itself once a phone connects, so the
-token doesn't stay on screen. It won't pop up at login or while a phone
-was recently driving, so it shouldn't interrupt a movie.
+token doesn't stay on screen. If the TV is already plugged in when
+CouchKey starts — say you rebooted with it attached — the QR pops up a
+few seconds after login instead. It won't pop up while a phone was
+recently driving, so it shouldn't interrupt a movie.
 
 - Show the QR on demand: `python3 couchkey.py --pair`
   (also prints it in the terminal)
 - Disable the popup: `COUCHKEY_PAIR_POPUP=0`
+  (or just the at-startup one: `COUCHKEY_PAIR_POPUP_ON_START=0`)
 - Only accept input while a TV/external display is attached — so the
   keyboard isn't exposed on other networks:
   `COUCHKEY_REQUIRE_DISPLAY=1`
@@ -84,6 +87,8 @@ Settings live in `~/.config/couchkey/env` (mode 600) or the environment:
 | `COUCHKEY_TOKEN` | generated | Pairing token in the URL |
 | `COUCHKEY_PORT` | `8765` | Port to listen on |
 | `COUCHKEY_PAIR_POPUP` | `1` | Pop the QR page when a display is plugged in |
+| `COUCHKEY_PAIR_POPUP_ON_START` | `1` | Also pop it at startup if a display is already attached |
+| `COUCHKEY_STARTUP_POPUP_DELAY` | `8` | Seconds to wait before the startup popup |
 | `COUCHKEY_REQUIRE_DISPLAY` | `0` | Only accept input while an external display is attached |
 
 ## Security notes
@@ -94,7 +99,7 @@ Settings live in `~/.config/couchkey/env` (mode 600) or the environment:
 - CouchKey listens on your local network only in practice — **never
   port-forward it to the internet**.
 - `COUCHKEY_REQUIRE_DISPLAY=1` is a good idea on a laptop that travels.
-- Uninstall any time: `./install.sh --uninstall` (add `--purge` to also
+- Uninstall any time: `bash install.sh --uninstall` (add `--purge` to also
   delete the token).
 
 ## Troubleshooting
@@ -107,9 +112,9 @@ Settings live in `~/.config/couchkey/env` (mode 600) or the environment:
   or `sudo firewall-cmd --permanent --add-port=8765/tcp`.
 - **Wrong characters for some symbols:** the laptop's keyboard layout
   decides what gets typed (the built-in backend assumes US layout).
-- **QR didn't pop up:** it only triggers on plug-in while CouchKey is
-  running, not at login. Run `python3 couchkey.py --pair`, or check
-  `journalctl --user -u couchkey`.
+- **QR didn't pop up:** check `journalctl --user -u couchkey` — it logs
+  display connections and whether opening the pairing page worked. You
+  can always run `python3 couchkey.py --pair`.
 
 ## Development
 

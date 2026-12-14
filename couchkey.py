@@ -50,12 +50,18 @@ def _load_env_file():
         pass
 
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
 
 _load_env_file()
 PORT = int(os.environ.get("COUCHKEY_PORT", "8765"))
 TOKEN = os.environ.get("COUCHKEY_TOKEN") or secrets.token_urlsafe(9)
 PAIR_POPUP = os.environ.get("COUCHKEY_PAIR_POPUP", "1") != "0"
+POPUP_ON_START = os.environ.get("COUCHKEY_PAIR_POPUP_ON_START", "1") != "0"
+try:
+    STARTUP_POPUP_DELAY = float(
+        os.environ.get("COUCHKEY_STARTUP_POPUP_DELAY", "8"))
+except ValueError:
+    STARTUP_POPUP_DELAY = 8.0
 REQUIRE_DISPLAY = os.environ.get("COUCHKEY_REQUIRE_DISPLAY", "0") == "1"
 
 # ---------------------------------------------------------------- input layer
@@ -65,6 +71,20 @@ def session_type():
         return "wayland"
     if os.environ.get("DISPLAY"):
         return "x11"
+    # A systemd user service can start before the graphical session's
+    # environment is imported, so fall back to looking for the sockets.
+    runtime = os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    try:
+        if any(name.startswith("wayland-") and not name.endswith(".lock")
+               for name in os.listdir(runtime)):
+            return "wayland"
+    except OSError:
+        pass
+    try:
+        if os.listdir("/tmp/.X11-unix"):
+            return "x11"
+    except OSError:
+        pass
     return os.environ.get("XDG_SESSION_TYPE", "unknown")
 
 SESSION = session_type()
@@ -196,7 +216,8 @@ class UInput:
 
 
 def _choose_backend():
-    global BACKEND, UINPUT
+    global BACKEND, UINPUT, SESSION
+    SESSION = session_type()
     if os.access("/dev/uinput", os.W_OK):
         try:
             UINPUT = UInput()
@@ -213,6 +234,28 @@ def _choose_backend():
 
 
 _choose_backend()
+
+_backend_retry_at = 0.0
+
+
+def ensure_backend():
+    """Retry backend setup if it failed at startup.
+
+    At login the service can start a few seconds before logind applies
+    the seat ACL that makes /dev/uinput writable, so a one-shot check
+    would leave CouchKey with no input backend until restarted.
+    """
+    global _backend_retry_at
+    if BACKEND == "uinput":
+        return
+    now = time.time()
+    if now < _backend_retry_at:
+        return
+    _backend_retry_at = now + 5
+    before = BACKEND
+    _choose_backend()
+    if BACKEND != before:
+        print(f"Input backend now available: {BACKEND}", flush=True)
 
 
 def run(cmd):
@@ -290,6 +333,7 @@ def scroll(amount):  # positive = down
     return False
 
 def handle_action(a):
+    ensure_backend()
     kind = a.get("type")
     if kind == "text":
         return type_text(str(a.get("text", ""))[:2000])
@@ -685,30 +729,54 @@ def open_pair_page():
         except OSError:
             pass
     env.setdefault("DISPLAY", ":0")
+    bus = os.path.join(runtime, "bus")
+    if "DBUS_SESSION_BUS_ADDRESS" not in env and os.path.exists(bus):
+        env["DBUS_SESSION_BUS_ADDRESS"] = f"unix:path={bus}"
     try:
-        subprocess.Popen(
+        result = subprocess.run(
             ["xdg-open", f"http://127.0.0.1:{PORT}/pair?t={TOKEN}"],
-            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            env=env, timeout=15, capture_output=True, text=True)
+        if result.returncode != 0:
+            print(f"Could not open QR pairing page: xdg-open exited "
+                  f"{result.returncode} {result.stderr.strip()}",
+                  flush=True)
+            return False
+        print("Opened QR pairing page in the browser.", flush=True)
         return True
-    except Exception:
+    except Exception as exc:
+        print(f"Could not open QR pairing page: {exc}", flush=True)
         return False
 
 
 def watch_displays():
-    prev = None  # first pass only records state; no popup at login
+    prev = None
+    popup_at = None  # debounced: displays can flap while negotiating
     while True:
+        ensure_backend()
         cur = external_displays()
         STATE["displays"] = cur
         names = {d["connector"] for d in cur}
-        if prev is not None and names - prev:
+        now = time.time()
+        if prev is None:
+            # TV already plugged in when CouchKey starts (e.g. after a
+            # reboot): still offer the QR, once the desktop settles.
+            if names and PAIR_POPUP and POPUP_ON_START:
+                popup_at = now + STARTUP_POPUP_DELAY
+        elif names - prev:
             for d in cur:
                 if d["connector"] in names - prev:
                     print(f"External display connected: {d['name']} "
                           f"({d['connector']}"
                           f"{', ' + d['mode'] if d['mode'] else ''})",
                           flush=True)
+            if PAIR_POPUP:
+                popup_at = now + 3
+        if not names:
+            popup_at = None
+        if popup_at is not None and now >= popup_at:
+            popup_at = None
             # Don't interrupt if a phone is already driving.
-            if PAIR_POPUP and time.time() - STATE["last_phone"] > 120:
+            if PAIR_POPUP and now - STATE["last_phone"] > 120:
                 open_pair_page()
         prev = names
         time.sleep(2)
@@ -980,6 +1048,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/status":
             if not self.authed(qs):
                 return self.reply(403, "{}")
+            ensure_backend()
             self.note_phone()
             return self.reply(200, json.dumps(
                 {"backend": BACKEND, "session": SESSION,

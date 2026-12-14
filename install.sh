@@ -1,10 +1,10 @@
 #!/bin/bash
 # CouchKey installer — installs into your user account, no sudo needed.
 #
-#   ./install.sh              install (or update) and start CouchKey
-#   ./install.sh --uninstall  stop it and remove the service + program
+#   bash install.sh              install (or update) and start CouchKey
+#   bash install.sh --uninstall  stop it and remove the service + program
 #                             (keeps your token in ~/.config/couchkey)
-#   ./install.sh --uninstall --purge
+#   bash install.sh --uninstall --purge
 #                             also delete the config/token
 set -euo pipefail
 
@@ -24,7 +24,7 @@ if [ "${1:-}" = "--uninstall" ]; then
         echo "CouchKey uninstalled, config deleted."
     else
         echo "CouchKey uninstalled. Your token is kept in $CONFIG_DIR"
-        echo "(delete it with: $0 --uninstall --purge)"
+        echo "(delete it with: bash $0 --uninstall --purge)"
     fi
     exit 0
 fi

@@ -97,5 +97,30 @@ class DisplayDetectionTest(unittest.TestCase):
         self.assertEqual(couchkey.external_displays(), [])
 
 
+class BackendRetryTest(unittest.TestCase):
+    def test_ensure_backend_retries_until_uinput(self):
+        # At login /dev/uinput may not be writable yet; CouchKey must
+        # keep retrying instead of running with no backend forever.
+        saved = (couchkey.BACKEND, couchkey._backend_retry_at,
+                 couchkey._choose_backend)
+        calls = []
+
+        def fake_choose():
+            calls.append(1)
+            couchkey.BACKEND = "uinput"
+
+        try:
+            couchkey.BACKEND = None
+            couchkey._backend_retry_at = 0.0
+            couchkey._choose_backend = fake_choose
+            couchkey.ensure_backend()
+            self.assertEqual(couchkey.BACKEND, "uinput")
+            couchkey.ensure_backend()  # already good: no retry
+            self.assertEqual(len(calls), 1)
+        finally:
+            (couchkey.BACKEND, couchkey._backend_retry_at,
+             couchkey._choose_backend) = saved
+
+
 if __name__ == "__main__":
     unittest.main()
